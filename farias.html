@@ -41,6 +41,10 @@ main{max-width:1140px;margin:26px auto;padding:0 18px 60px}.intro{display:flex;j
       <div class="toolbar"><div><h2 style="margin-bottom:2px">2. Productos reconocidos</h2><div class="count" id="count">Aún no hay filas</div></div><span class="state" id="reviewstate">PENDIENTE</span></div>
       <div class="summary"><div class="metric"><b id="rows">0</b>productos</div><div class="metric"><b id="units">0</b>unidades</div><div class="metric"><b id="uncertain">0</b>por revisar</div></div>
       <div id="datos" class="actions" style="margin-bottom:14px"></div>
+      <div id="bloquebox" hidden style="margin-bottom:14px">
+        <textarea id="bloque" readonly aria-label="Datos en formato de cotización" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:600 14px/1.6 inherit;font-family:system-ui,sans-serif;color:var(--ink);resize:vertical"></textarea>
+        <button class="btn" id="copy" style="margin-top:8px">Copiar datos</button>
+      </div>
       <div id="tablearea" class="empty">Primero carga una foto y ejecuta el análisis.</div>
       <div class="foot-actions">
         <button class="btn" id="add" disabled>+ Agregar fila</button>
@@ -56,8 +60,10 @@ main{max-width:1140px;margin:26px auto;padding:0 18px 60px}.intro{display:flex;j
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-let photo = null, docType = '', products = [], db = null, currentId = null;
+let photo = null, products = [], db = null, currentId = null;
 let datos = datosVacios();
+// La hoja de consumo no se usa: se descarta aunque Gemini la devuelva.
+const sirve = r => r.tipo && r.numero && !/hoja|consumo/i.test(r.tipo);
 function datosVacios() { return { clinica: '', nombre_paciente: '', apellido_doctor: '', fecha: '', referencias: [] }; }
 function iniciales(nombre) { return nombre.trim().split(/\s+/).filter(Boolean).map(p => p[0].toUpperCase() + '.').join(''); }
 function formatoFecha(f) {
@@ -74,6 +80,7 @@ function faltaClinica() {
 function renderDatos() {
   const host = $('#datos');
   host.replaceChildren();
+  pintarBloque();
   if (!photo) return;
   const campo = (titulo, valor, alEscribir) => {
     const label = document.createElement('label');
@@ -96,10 +103,29 @@ function renderDatos() {
   fecha.onchange = () => { datos.fecha = fecha.value = formatoFecha(fecha.value); };
   datos.referencias.forEach(r => campo(r.tipo, r.numero, v => r.numero = v));
 }
+// PCTE, DR y CX van siempre primero; el resto queda debajo, todo en mayúsculas.
+function lineasBloque() {
+  const lineas = [];
+  const pcte = iniciales(datos.nombre_paciente);
+  const dr = datos.apellido_doctor.trim().replace(/^(dra?\.\s*|dra?\s+)/i, '');
+  const cx = datos.fecha.trim();
+  if (pcte) lineas.push('PCTE ' + pcte);
+  if (dr) lineas.push('DR ' + dr);
+  if (cx) lineas.push('CX ' + cx);
+  datos.referencias.forEach(r => {
+    const num = String(r.numero).trim();
+    if (num) lineas.push((/adm/i.test(r.tipo) ? 'ADM' : r.tipo.trim()) + ' ' + num);
+  });
+  return lineas.map(l => l.toLocaleUpperCase('es-CL'));
+}
+function pintarBloque() {
+  const lineas = photo ? lineasBloque() : [];
+  $('#bloquebox').hidden = !lineas.length;
+  $('#bloque').value = lineas.join('\n');
+  $('#bloque').rows = lineas.length || 1;
+}
 function filasDatos() {
-  return [['Clínica / Hospital', datos.clinica], ['Nombre completo', datos.nombre_paciente], ['Iniciales', iniciales(datos.nombre_paciente)],
-    ['Apellido doctor', datos.apellido_doctor], ['Fecha del documento', datos.fecha],
-    ...datos.referencias.map(r => [r.tipo, r.numero])].filter(f => f[1].trim());
+  return [...(datos.clinica.trim() ? [['Clínica / Hospital', datos.clinica.toLocaleUpperCase('es-CL')]] : []), ...lineasBloque().map(l => [l])];
 }
 const status = (msg, kind = '') => { $('#status').textContent = msg; $('#status').className = 'status ' + kind; };
 
@@ -126,7 +152,7 @@ async function allRecords() {
 
 async function saveRecord() {
   if (!db || !photo || !products.length || faltaClinica()) return;
-  const rec = { id: currentId || crypto.randomUUID(), created: Date.now(), docType, photo, products: structuredClone(products), datos: structuredClone(datos) };
+  const rec = { id: currentId || crypto.randomUUID(), created: Date.now(), photo, products: structuredClone(products), datos: structuredClone(datos) };
   await new Promise((resolve, reject) => {
     const tx = db.transaction('records', 'readwrite');
     tx.objectStore('records').put(rec);
@@ -149,15 +175,16 @@ async function renderHistory() {
     const info = document.createElement('div');
     const date = new Date(rec.created).toLocaleString('es-CL');
     const total = rec.products.reduce((n, p) => n + (Number(p.cantidad) || 0), 0);
-    info.innerHTML = `<b>${date}</b><span class="small">${rec.docType || 'Documento'} · ${rec.products.length} productos · ${total} unidades</span>`;
+    info.innerHTML = `<b>${date}</b><span class="small">${rec.products.length} productos · ${total} unidades</span>`;
     const actions = document.createElement('div');
     actions.className = 'actions';
     const open = document.createElement('button');
     open.className = 'btn';
     open.textContent = 'Abrir';
     open.onclick = () => {
-      photo = rec.photo; docType = rec.docType || ''; products = structuredClone(rec.products); currentId = rec.id;
+      photo = rec.photo; products = structuredClone(rec.products); currentId = rec.id;
       datos = structuredClone(rec.datos || datosVacios());
+      datos.referencias = datos.referencias.filter(sirve);
       showPhoto(); renderProducts(); status('Registro cargado desde el historial.', 'good'); window.scrollTo({ top: 0, behavior: 'smooth' });
     };
     const del = document.createElement('button');
@@ -262,7 +289,7 @@ function metrics() {
   $('#rows').textContent = products.length;
   $('#units').textContent = total;
   $('#uncertain').textContent = uncertain;
-  $('#count').textContent = products.length ? `${products.length} filas · ${docType || 'revisa cada campo'}` : 'Aún no hay filas';
+  $('#count').textContent = products.length ? `${products.length} filas · revisa cada campo` : 'Aún no hay filas';
   $('#reviewstate').textContent = uncertain ? 'REVISIÓN NECESARIA' : 'LISTO PARA CONFIRMAR';
   $('#reviewstate').style.color = uncertain ? '#946200' : '#087e5b';
 }
@@ -282,13 +309,12 @@ async function runGemini() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    docType = data.documento_tipo || '';
     datos = {
       clinica: data.clinica || '',
       nombre_paciente: data.nombre_paciente || '',
       apellido_doctor: data.apellido_doctor || '',
       fecha: formatoFecha(data.fecha || ''),
-      referencias: (data.referencias || []).filter(r => r.tipo && r.numero)
+      referencias: (data.referencias || []).filter(sirve)
     };
     products = (data.items || []).map(item => ({
       codigo: item.codigo || '',
@@ -315,7 +341,7 @@ function loadFile(file) {
   if (!file.type.startsWith('image/')) { status('Selecciona una imagen JPG, PNG o WEBP compatible con tu navegador.', 'warn'); return; }
   const reader = new FileReader();
   reader.onload = () => {
-    photo = reader.result; docType = ''; products = []; currentId = null; datos = datosVacios();
+    photo = reader.result; products = []; currentId = null; datos = datosVacios();
     showPhoto(); renderProducts(); status('Fotografía cargada. Pulsa «Analizar con Gemini».', 'good');
   };
   reader.readAsDataURL(file);
@@ -332,13 +358,20 @@ $('#downloadPhoto').onclick = () => {
   a.click();
 };
 $('#clear').onclick = () => {
-  photo = null; docType = ''; products = []; currentId = null; datos = datosVacios();
+  photo = null; products = []; currentId = null; datos = datosVacios();
   $('#preview').innerHTML = '<div class="empty">La fotografía aparecerá aquí</div>';
   $('#read').disabled = true; $('#downloadPhoto').disabled = true; $('#clear').disabled = true;
   renderProducts(); status('Esperando una fotografía.'); $('#bar').style.width = '0';
 };
 $('#add').onclick = () => { products.push({ codigo: '', nombre: '', cantidad: '', notas_adicionales: '', requiere_revision: true }); renderProducts(); };
 $('#save').onclick = saveRecord;
+$('#datos').addEventListener('input', pintarBloque);
+$('#datos').addEventListener('change', pintarBloque);
+$('#copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#bloque').value); }
+  catch (e) { $('#bloque').select(); if (!document.execCommand('copy')) { status('No se pudo copiar: selecciona el texto y cópialo.', 'warn'); return; } }
+  status('Datos copiados.', 'good');
+};
 $('#refresh').onclick = renderHistory;
 $('#export').onclick = async () => {
   if (faltaClinica()) return;
@@ -346,14 +379,13 @@ $('#export').onclick = async () => {
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Consumo');
     ws.addRows([
       ['Fecha de revisión', new Date().toLocaleString('es-CL')],
-      ['Tipo de documento', docType || 'No especificado'],
       ['Origen', 'Portal Innova · Gemini'],
       ...filasDatos(),
       [],
       ['Código', 'Producto', 'Cantidad', 'Notas adicionales', 'Revisión'],
       ...products.map(p => [p.codigo, p.nombre, p.cantidad, p.notas_adicionales || '', needsReview(p) ? 'PENDIENTE' : 'OK'])
     ]);
-    ws.getRow(5 + filasDatos().length).font = { bold: true };
+    ws.getRow(4 + filasDatos().length).font = { bold: true };
     ws.columns = [{ width: 22 }, { width: 60 }, { width: 12 }, { width: 45 }, { width: 14 }];
     const match = (photo || '').match(/^data:image\/(jpeg|jpg|png);base64,(.+)$/i);
     if (match) {
