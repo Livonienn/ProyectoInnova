@@ -33,7 +33,7 @@ header{background:#fff;color:#1d3888;border-bottom:3px solid #1d3888}.brand img{
     <li>Entra al portal y sube o toma una foto de la hoja. Que se vea derecha, completa y con buena luz.</li>
     <li>Toca <b>Analizar con Gemini</b> y espera.</li>
     <li>Compara cada fila con la foto y corrige los errores. Si falta algo, usa <b>+ Agregar fila</b>.</li>
-    <li>Completa hospital, fecha y responsable. El portal avisa si el registro parece repetido.</li>
+    <li>Completa número de orden, hospital, fecha y responsable. Si el portal avisa que la foto está mala, toma otra.</li>
     <li>Toca <b>Descargar Excel</b> o <b>Guardar en historial</b>.</li>
   </ol>
   <button class="btn primary" data-ir="portal">Ir al portal de consumos</button>
@@ -62,7 +62,7 @@ header{background:#fff;color:#1d3888;border-bottom:3px solid #1d3888}.brand img{
     <section class="card">
       <div class="toolbar"><div><h2 style="margin-bottom:2px">2. Productos reconocidos</h2><div class="count" id="count">Aún no hay filas</div></div><span class="state" id="reviewstate">PENDIENTE</span></div>
       <div class="summary"><div class="metric"><b id="rows">0</b>productos</div><div class="metric"><b id="units">0</b>unidades</div><div class="metric"><b id="uncertain">0</b>por revisar</div></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0"><label style="display:block;font-size:13px">Hospital o destino *<input id="m_destino" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">N° de guía o documento<input id="m_documento" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">Fecha del movimiento *<input type="date" id="m_fecha" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">Tipo de movimiento<select id="m_tipo" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"><option>Consumo</option><option>Despacho</option><option>Devolución</option><option>Ajuste</option></select></label><label style="display:block;font-size:13px">Responsable *<input id="m_responsable" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0"><label style="display:block;font-size:13px">N° de orden *<input id="m_orden" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">Hospital o destino *<input id="m_destino" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">N° de guía o documento<input id="m_documento" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">Fecha del movimiento *<input type="date" id="m_fecha" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label><label style="display:block;font-size:13px">Tipo de movimiento<select id="m_tipo" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"><option>Consumo</option><option>Despacho</option><option>Devolución</option><option>Ajuste</option></select></label><label style="display:block;font-size:13px">Responsable *<input id="m_responsable" style="display:block;width:100%;font:inherit;padding:8px;border:1px solid #dce4ef;border-radius:6px"></label></div>
       <div id="tablearea" class="empty">Primero carga una foto y ejecuta el análisis.</div>
       <div class="foot-actions">
         <button class="btn" id="add" disabled>+ Agregar fila</button>
@@ -102,24 +102,39 @@ async function allRecords() {
 }
 
 // Datos del movimiento y aviso de documento repetido
-const CAMPOS_MOV = ['destino','documento','fecha','tipo','responsable'];
+const CAMPOS_MOV = ['orden','destino','documento','fecha','tipo','responsable'];
 const leerMov = () => Object.fromEntries(CAMPOS_MOV.map(k => [k, $('#m_' + k).value.trim()]));
 function ponerMov(m = {}) {
   CAMPOS_MOV.forEach(k => { if (k !== 'responsable' || m[k]) $('#m_' + k).value = m[k] || (k === 'tipo' ? 'Consumo' : ''); });
 }
-const norm = t => String(t ?? '').trim().toLowerCase();
-const huella = ps => ps.map(p => [p.codigo, p.lote, p.cantidad].map(norm).join('|')).sort().join(';');
-async function puedeContinuar() {
+function puedeContinuar() {
   const m = leerMov();
-  if (!m.destino || !m.fecha || !m.responsable) { status('Completa hospital, fecha y responsable.', 'warn'); return false; }
-  if (!db) return true;
-  const repetido = (await allRecords()).find(r => r.id !== currentId && r.mov && r.mov.tipo === m.tipo && norm(r.mov.destino) === norm(m.destino) &&
-    ((m.documento && norm(r.mov.documento) === norm(m.documento)) || (r.mov.fecha === m.fecha && huella(r.products) === huella(products))));
-  return !repetido || confirm(`Posible duplicado: ya existe un registro para ${repetido.mov.destino} del ${repetido.mov.fecha}, guardado el ${new Date(repetido.created).toLocaleString('es-CL')}. ¿Continuar de todos modos?`);
+  if (!m.orden || !m.destino || !m.fecha || !m.responsable) { status('Completa número de orden, hospital, fecha y responsable.', 'warn'); return false; }
+  return true;
+}
+
+// Aviso de foto mala: tamaño, luz y nitidez. Solo advierte, no bloquea.
+async function revisarFoto(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const k = 800 / Math.max(img.width, img.height), w = Math.round(img.width * k), h = Math.round(img.height * k);
+  const c = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d');
+  c.drawImage(img, 0, 0, w, h);
+  const px = c.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  let luz = 0, suma = 0, cuad = 0, n = 0;
+  for (let i = 0; i < g.length; i++) luz += g[i] = px[4*i]*.299 + px[4*i+1]*.587 + px[4*i+2]*.114;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y*w + x, v = 4*g[i] - g[i-1] - g[i+1] - g[i-w] - g[i+w];
+    suma += v; cuad += v*v; n++;
+  }
+  const fallas = [];
+  if (Math.max(img.width, img.height) < 1000) fallas.push('es muy pequeña');
+  if (luz / g.length < 70) fallas.push('está oscura');
+  if (cuad / n - (suma / n) ** 2 < 100) fallas.push('parece borrosa');
+  return fallas;
 }
 
 async function saveRecord() {
-  if (!db || !photo || !products.length || !(await puedeContinuar())) return;
+  if (!db || !photo || !products.length || !puedeContinuar()) return;
   const rec = { id: currentId || crypto.randomUUID(), created: Date.now(), docType, photo, products: structuredClone(products), mov: leerMov() };
   await new Promise((resolve, reject) => {
     const tx = db.transaction('records', 'readwrite');
@@ -144,7 +159,7 @@ async function renderHistory() {
     const date = new Date(rec.created).toLocaleString('es-CL');
     const total = rec.products.reduce((n, p) => n + (Number(p.cantidad) || 0), 0);
     info.innerHTML = `<b>${date}</b><span class="small">${rec.docType || 'Documento'} · ${rec.products.length} productos · ${total} unidades</span>`;
-    if (rec.mov) info.append(Object.assign(document.createElement('div'), { className: 'small', textContent: `${rec.mov.tipo} · ${rec.mov.destino}` }));
+    if (rec.mov) info.append(Object.assign(document.createElement('div'), { className: 'small', textContent: `Orden ${rec.mov.orden || 's/n'} · ${rec.mov.tipo} · ${rec.mov.destino}` }));
     const actions = document.createElement('div');
     actions.className = 'actions';
     const open = document.createElement('button');
@@ -304,6 +319,8 @@ function loadFile(file) {
   reader.onload = () => {
     photo = reader.result; docType = ''; products = []; currentId = null; ponerMov();
     showPhoto(); renderProducts(); status('Fotografía cargada. Pulsa «Analizar con Gemini».', 'good');
+    const cargada = photo;
+    revisarFoto(cargada).then(f => { if (f.length && photo === cargada) status(`Ojo: la foto ${f.join(' y ')}. Conviene tomar otra.`, 'warn'); }).catch(() => {});
   };
   reader.readAsDataURL(file);
 }
@@ -329,12 +346,12 @@ $('#save').onclick = saveRecord;
 $('#refresh').onclick = renderHistory;
 $('#export').onclick = async () => {
   try {
-    if (!(await puedeContinuar())) return;
+    if (!puedeContinuar()) return;
     const mov = leerMov();
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Consumo');
     ws.addRows([
       ['Fecha de revisión', new Date().toLocaleString('es-CL')],
-      ['Hospital o destino', mov.destino], ['N° de documento', mov.documento], ['Fecha del movimiento', mov.fecha],
+      ['N° de orden', mov.orden], ['Hospital o destino', mov.destino], ['N° de documento', mov.documento], ['Fecha del movimiento', mov.fecha],
       ['Tipo de movimiento', mov.tipo], ['Responsable', mov.responsable],
       ['Tipo de documento', docType || 'No especificado'],
       ['Origen', 'Portal Innova · Gemini'],
@@ -342,7 +359,7 @@ $('#export').onclick = async () => {
       ['Código', 'Producto', 'Lote', 'Cantidad', 'Consumido', 'Revisión', 'Nota'],
       ...products.map(p => [p.codigo, p.nombre, p.lote || '', p.cantidad, p.consumido, needsReview(p) ? 'PENDIENTE' : 'OK', p.nota_revision || ''])
     ]);
-    ws.getRow(10).font = { bold: true };
+    ws.getRow(11).font = { bold: true };
     ws.columns = [{ width: 16 }, { width: 60 }, { width: 18 }, { width: 12 }, { width: 15 }, { width: 14 }, { width: 32 }];
     const match = (photo || '').match(/^data:image\/(jpeg|jpg|png);base64,(.+)$/i);
     if (match) {
