@@ -31,3 +31,10 @@ El informático lo mira, cierra la tapa y responde:
 Al rato vuelve el salvavidas con una cara de preocupación:
 —Ya, pero si se le quema el disco, ¿qué hace?
 —*rm -rf* a la arena y me voy a un café con *Wi-Fi*.
+
+## Una pareja de programadores está en el registro civil 👩‍❤️‍👨👩‍❤️‍👨👩‍❤️‍👨:
+
+—¿Acepta a este usuario para compartir el mismo servidor, en la buena y en la caída del sistema?
+—Acepto.
+—Y usted, ¿promete no cambiarle la contraseña sin avisar?
+—404 Not Found.
